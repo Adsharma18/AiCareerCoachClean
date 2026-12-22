@@ -69,45 +69,41 @@ app.include_router(history_router.router)
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 
-@app.on_event("startup")
-async def startup_event():
-    """Create database tables and apply missing-column migrations."""
-    try:
-        async with engine.begin() as conn:
-            # Create missing tables
-            await conn.run_sync(Base.metadata.create_all)
+print("DATABASE URL:", engine.url.render_as_string(hide_password=True))
 
-            # Check existing chat_history columns
-            result = await conn.exec_driver_sql(
-                "PRAGMA table_info(chat_history)"
-            )
-            columns = {row[1] for row in result.fetchall()}
+async with engine.begin() as conn:
+    print("DATABASE CONNECTION:", conn)
 
-            # Add user_id column if missing
-            if "user_id" not in columns:
-                await conn.exec_driver_sql(
-                    "ALTER TABLE chat_history "
-                    "ADD COLUMN user_id INTEGER REFERENCES users(id)"
-                )
-                logger.info(
-                    "Migration successful: added user_id to chat_history"
-                )
-            else:
-                logger.info(
-                    "Migration skipped: user_id already exists"
-                )
+    await conn.run_sync(Base.metadata.create_all)
 
-            # Ensure index exists
-            await conn.exec_driver_sql(
-                "CREATE INDEX IF NOT EXISTS ix_chat_history_user_id "
-                "ON chat_history (user_id)"
-            )
+    result = await conn.exec_driver_sql(
+        "PRAGMA database_list"
+    )
+    print("DATABASE FILE:", result.fetchall())
 
-        logger.info("Database tables created/verified and migration completed.")
+    result = await conn.exec_driver_sql(
+        "PRAGMA table_info(chat_history)"
+    )
+    columns = [row[1] for row in result.fetchall()]
 
-    except Exception:
-        logger.exception("Database startup or migration failed.")
-        raise
+    print("CHAT_HISTORY COLUMNS BEFORE MIGRATION:", columns)
+
+    if "user_id" not in columns:
+        await conn.exec_driver_sql(
+            "ALTER TABLE chat_history ADD COLUMN user_id INTEGER REFERENCES users(id)"
+        )
+        print("MIGRATION EXECUTED: user_id added")
+    else:
+        print("MIGRATION SKIPPED: user_id already exists")
+
+    await conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_chat_history_user_id ON chat_history(user_id)"
+    )
+
+    result = await conn.exec_driver_sql(
+        "PRAGMA table_info(chat_history)"
+    )
+    print("CHAT_HISTORY COLUMNS AFTER MIGRATION:", [row[1] for row in result.fetchall()])
 
 
 
