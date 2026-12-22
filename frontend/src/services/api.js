@@ -39,10 +39,6 @@ export async function sendChatMessage({ history, message }) {
 
 /**
  * Request PDF export using the provided content
- * @param {string} content - The text content (usually the latest AI reply)
- * @param {string} [title="Career Roadmap"] - PDF document title
- * @param {string} [filename="roadmap.pdf"] - Suggested download filename
- * @returns {Promise<Blob>} PDF file as blob
  */
 export async function sendPdfRequest(
   content,
@@ -54,32 +50,100 @@ export async function sendPdfRequest(
   }
 
   try {
-    console.log('[PDF Export] Sending content (first 100 chars):', content.substring(0, 100));
-
     const response = await fetch(`${API_BASE}/api/export-pdf`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        content,
-        title,
-        filename,
-      }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, title, filename }),
       signal: AbortSignal.timeout(30000),
     });
 
     if (!response.ok) {
       const errorMsg = await getErrorMessage(response);
-      console.error('[PDF Export] Failed:', response.status, errorMsg);
       throw new Error(errorMsg);
     }
 
-    const blob = await response.blob();
-    console.log('[PDF Export] Received blob, size:', blob.size);
-    return blob;
+    return response.blob();
   } catch (error) {
-    console.error('[PDF Export] API call failed:', error);
     throw new Error(error.message || 'Failed to generate or download PDF');
   }
+}
+
+// ── Authentication API ────────────────────────────────────────────────────────
+
+/**
+ * Register a new user account.
+ * @param {{ name: string, email: string, password: string }} data
+ * @returns {Promise<{ access_token: string, token_type: string, user_name: string, user_email: string }>}
+ */
+export async function registerUser(data) {
+  const response = await fetch(`${API_BASE}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    const errorMsg = await getErrorMessage(response);
+    throw new Error(errorMsg);
+  }
+
+  return response.json();
+}
+
+/**
+ * Log in with email and password.
+ * @param {{ email: string, password: string }} data
+ * @returns {Promise<{ access_token: string, token_type: string, user_name: string, user_email: string }>}
+ */
+export async function loginUser(data) {
+  const response = await fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    const errorMsg = await getErrorMessage(response);
+    throw new Error(errorMsg);
+  }
+
+  return response.json();
+}
+
+/**
+ * Fetch the authenticated user's profile.
+ * @param {string} token - Bearer token
+ */
+export async function getMyProfile(token) {
+  const response = await fetch(`${API_BASE}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!response.ok) {
+    const errorMsg = await getErrorMessage(response);
+    throw new Error(errorMsg);
+  }
+
+  return response.json();
+}
+
+/**
+ * Fetch the authenticated user's debate history sessions.
+ * @param {string} token
+ */
+export async function getHistory(token) {
+  const response = await fetch(`${API_BASE}/api/history`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!response.ok) {
+    const errorMsg = await getErrorMessage(response);
+    throw new Error(errorMsg);
+  }
+
+  return response.json();
 }
