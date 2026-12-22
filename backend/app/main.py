@@ -68,15 +68,47 @@ app.include_router(history_router.router)
 # The inline /api/export-pdf below accepts raw content and is what the frontend uses.
 
 # ── Startup ───────────────────────────────────────────────────────────────────
+
 @app.on_event("startup")
 async def startup_event():
-    """Create all database tables on startup (idempotent)."""
+    """Create database tables and apply missing-column migrations."""
     try:
         async with engine.begin() as conn:
+            # Create missing tables
             await conn.run_sync(Base.metadata.create_all)
-        logger.info("Database tables created/verified.")
-    except Exception as e:
-        logger.error(f"Failed to create database tables: {e}")
+
+            # Check existing chat_history columns
+            result = await conn.exec_driver_sql(
+                "PRAGMA table_info(chat_history)"
+            )
+            columns = {row[1] for row in result.fetchall()}
+
+            # Add user_id column if missing
+            if "user_id" not in columns:
+                await conn.exec_driver_sql(
+                    "ALTER TABLE chat_history "
+                    "ADD COLUMN user_id INTEGER REFERENCES users(id)"
+                )
+                logger.info(
+                    "Migration successful: added user_id to chat_history"
+                )
+            else:
+                logger.info(
+                    "Migration skipped: user_id already exists"
+                )
+
+            # Ensure index exists
+            await conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_chat_history_user_id "
+                "ON chat_history (user_id)"
+            )
+
+        logger.info("Database tables created/verified and migration completed.")
+
+    except Exception:
+        logger.exception("Database startup or migration failed.")
+        raise
+
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
