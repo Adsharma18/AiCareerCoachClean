@@ -29,11 +29,14 @@ from fastapi.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
 
-# ── Fail fast if Groq key is missing ──────────────────────────────────────────
-if not settings.GROQ_API_KEY:
+# ── Fail fast if Groq key is missing or still a placeholder ───────────────────
+_PLACEHOLDER_KEYS = {"", "your_groq_api_key_here", "your-groq-api-key"}
+if not settings.GROQ_API_KEY or settings.GROQ_API_KEY.strip().lower() in _PLACEHOLDER_KEYS:
     raise RuntimeError(
-        "GROQ_API_KEY not found. Please add it to your .env file "
-        "or environment before starting the backend."
+        "\n\n*** GROQ_API_KEY IS NOT SET ***\n"
+        "Open backend/.env and replace the placeholder value with your real key.\n"
+        "Get a free key at: https://console.groq.com/keys\n"
+        "Example: GROQ_API_KEY=gsk_xxxxxxxxxxxxxxxxxxxx\n"
     )
 
 client = Groq(api_key=settings.GROQ_API_KEY)

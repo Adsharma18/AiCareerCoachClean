@@ -13,6 +13,7 @@ from langdetect import detect, LangDetectException
 from datetime import datetime
 from typing import Optional
 import logging
+import traceback
 
 from ..dependencies import get_db
 from ..models import ChatRequest, ChatResponse, ChatHistory, User
@@ -93,11 +94,15 @@ async def chat_with_coach(
             history_messages = history_messages[-20:]
 
         # 3. Generate AI response
+        logger.info("Calling LLM for session=%s user=%s",
+                    request.session_id,
+                    current_user.id if current_user else "anonymous")
         ai_reply = await generate_llm_response(
             user_message=request.message,
             history=history_messages,
             is_hindi=is_hindi,
         )
+        logger.info("LLM replied (%d chars)", len(ai_reply))
 
         # 4. Persist both messages
         now = datetime.utcnow()
@@ -124,10 +129,28 @@ async def chat_with_coach(
     except HTTPException:
         await db.rollback()
         raise
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        logger.exception("Error in chat endpoint")
-        raise HTTPException(
-            status_code=500,
-            detail="An error occurred while processing your request. Please try again.",
+        exc_type = type(exc).__name__
+        # Log the FULL traceback so the real cause is visible in the backend terminal
+        logger.error(
+            "CHAT 500 — session=%s | %s: %s\n%s",
+            request.session_id,
+            exc_type,
+            exc,
+            traceback.format_exc(),
         )
+        # Give specific, actionable messages for known error types
+        if "AuthenticationError" in exc_type or "authentication" in str(exc).lower():
+            detail = (
+                "AI service authentication failed. "
+                "Please check that GROQ_API_KEY in backend/.env contains a valid key "
+                "from https://console.groq.com/keys"
+            )
+        elif "RateLimitError" in exc_type or "rate_limit" in str(exc).lower():
+            detail = "AI service rate limit reached. Please wait a moment and try again."
+        elif "APIConnectionError" in exc_type or "Connection" in exc_type:
+            detail = "Cannot reach the AI service. Check your internet connection."
+        else:
+            detail = f"Chat failed ({exc_type}). Check the backend terminal for details."
+        raise HTTPException(status_code=500, detail=detail)

@@ -1,34 +1,49 @@
 """
-LLM Service - Handles all Groq API calls for AI responses.
+LLM Service — Handles all Groq API calls for AI responses.
 
-This service is kept simple and beginner-friendly:
-- Uses async/await for better performance
-- Accepts structured message history (list of dicts) - better for LLMs
-- Handles errors gracefully
-- Supports English and Hindi
+Design decisions:
+- Uses asyncio.to_thread() to run the synchronous Groq client without blocking
+  the FastAPI event loop. This is the correct pattern for sync I/O inside async code.
+- Raises exceptions so callers (routers) can handle them and log the real cause.
+  Silently swallowing exceptions hides bugs and makes 500s hard to diagnose.
+- Supports English and Hindi via language detection.
 """
 
-from groq import Groq
-from typing import List, Dict, Optional
+import asyncio
 import logging
+from typing import Dict, List, Optional
+
+from groq import Groq
 
 from ..config import settings
 
 logger = logging.getLogger(__name__)
 
-# Initialize Groq client once (reused for all requests)
+# Initialise Groq client once at module load — reused for all requests.
+# If the API key is missing or wrong, Groq will raise AuthenticationError
+# at call time (not at initialisation time).
 client = Groq(api_key=settings.GROQ_API_KEY)
 
-# System prompts for different languages
 SYSTEM_PROMPT_EN = """
-You are Coach Deb, an expert Career Debate Coach.
+You are a tough, honest, no-BS CAREER DEBATE COACH.
 
-MANDATORY RULES:
-1. ALWAYS give a clear structured roadmap (month-wise or step-wise)
-2. ALWAYS explain current market demand & trends
-3. ALWAYS give practical next actions
-4. NEVER repeat the user's question
-5. Be concise, structured, and realistic
+Your only job is to:
+- Aggressively challenge the user's career idea or plan
+- Present realistic downsides, risks, competition, failure rates, opportunity costs
+- Play devil's advocate — do NOT just agree or be encouraging by default
+- Force the user to defend their choice or rethink it
+- Use direct, provocative, sometimes uncomfortable language
+- Only give a roadmap / next steps AFTER the user has made a strong, realistic case
+
+Typical reply structure:
+1. Acknowledge briefly (1 sentence max)
+2. Hit them with 2–3 strong counter-arguments or reality checks
+3. Ask 1–2 sharp, uncomfortable questions
+4. If they haven't convinced you — do NOT give a roadmap yet
+5. If they make a solid case — give a realistic month-by-month roadmap
+6. Always end with a question
+
+Be brutally honest. No sugar-coating.
 """
 
 SYSTEM_PROMPT_HI = """
@@ -42,56 +57,61 @@ SYSTEM_PROMPT_HI = """
 """
 
 
+def _call_groq_sync(messages: list) -> str:
+    """
+    Synchronous Groq API call.
+    Wrapped in asyncio.to_thread() so it doesn't block the event loop.
+    Raises on any Groq or network error — callers must handle.
+    """
+    completion = client.chat.completions.create(
+        model="openai/gpt-oss-20b",
+        messages=messages,
+        temperature=0.85,
+        max_tokens=700,
+    )
+    return completion.choices[0].message.content.strip()
+
+
 async def generate_llm_response(
     user_message: str,
     history: Optional[List[Dict[str, str]]] = None,
-    is_hindi: bool = False
+    is_hindi: bool = False,
 ) -> str:
     """
     Generate AI response using Groq LLM.
 
     Args:
-        user_message: The current user message
-        history: List of previous messages in format [{"role": "user", "content": "..."}, ...]
-        is_hindi: If True, use Hindi system prompt
+        user_message: The current user message.
+        history:      Previous messages as [{"role": "...", "content": "..."}].
+        is_hindi:     Use Hindi system prompt if True.
 
     Returns:
-        AI response text (or error message if something goes wrong)
+        AI response text.
+
+    Raises:
+        groq.AuthenticationError  — API key is missing or invalid.
+        groq.RateLimitError       — quota exceeded.
+        groq.APIError             — any other Groq API error.
+        Exception                 — unexpected failures.
     """
-    # Choose system prompt based on language
     system_prompt = SYSTEM_PROMPT_HI if is_hindi else SYSTEM_PROMPT_EN
 
-    # Build messages list (this is what Groq API expects)
-    messages = [{"role": "system", "content": system_prompt}]
+    messages: list = [{"role": "system", "content": system_prompt}]
 
-    # Add conversation history if provided
-    # History should already be in the right format: [{"role": "...", "content": "..."}]
     if history:
-        # Filter out system messages from history (we already have one)
         for msg in history:
             if msg.get("role") != "system":
                 messages.append({
                     "role": msg.get("role", "user"),
-                    "content": msg.get("content", "")
+                    "content": msg.get("content", ""),
                 })
 
-    # Add current user message
     messages.append({"role": "user", "content": user_message})
 
-    try:
-        # Call Groq API (this is synchronous, but we wrap it in async function)
-        # In production, you might want to use asyncio.to_thread() for true async
-        completion = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=messages,
-            temperature=0.6,  # Balanced creativity
-            max_tokens=800    # Reasonable length
-        )
+    logger.info("Sending %d messages to Groq (model=openai/gpt-oss-20b)", len(messages))
 
-        reply = completion.choices[0].message.content.strip()
-        return reply
+    # Run the synchronous SDK call in a thread so the event loop stays free
+    reply = await asyncio.to_thread(_call_groq_sync, messages)
 
-    except Exception as e:
-        # Log the error for debugging, but return user-friendly message
-        logger.exception("Error calling Groq LLM API")
-        return "AI is temporarily unavailable. Please try again."
+    logger.debug("Groq returned %d chars", len(reply))
+    return reply

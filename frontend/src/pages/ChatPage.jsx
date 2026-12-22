@@ -1,14 +1,14 @@
 // src/pages/ChatPage.jsx
 import { useEffect, useRef, useState } from 'react';
-import { useChatStore } from '../store/chatStore';
 import ChatBubble from '../components/ChatBubble';
 import InputArea from '../components/InputArea';
+import Navbar from '../components/Navbar';
 import PdfDownloadButton from '../components/PdfDownloadButton';
 import { useChat } from '../hooks/useChat';
-import Navbar from '../components/Navbar';
+import { useChatStore } from '../store/chatStore';
 
 const ChatPage = () => {
-  const { messages, addMessage, goal } = useChatStore();
+  const { messages, addMessage, goal, sessionId } = useChatStore();
   const { mutate: sendMessage, isPending } = useChat();
   const [lastError, setLastError] = useState(null);
   const messagesEndRef = useRef(null);
@@ -25,7 +25,8 @@ const ChatPage = () => {
 
     sendMessage(
       {
-        history: messages,
+        // Send session_id + message — backend fetches history from DB
+        session_id: sessionId,
         message: text.trim(),
       },
       {
@@ -73,7 +74,7 @@ const ChatPage = () => {
     <div className="min-h-screen bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950 text-gray-100 flex flex-col">
       <Navbar />
 
-      {/* Header - consistent with Home.jsx style */}
+      {/* Header */}
       <header className="bg-gray-900/70 backdrop-blur-sm border-b border-gray-800 px-5 py-5 sm:py-6">
         <div className="max-w-5xl mx-auto">
           <h2 className="text-2xl sm:text-3xl font-bold">

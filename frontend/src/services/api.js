@@ -5,6 +5,17 @@ const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const getErrorMessage = async (response) => {
   try {
     const data = await response.json();
+    // FastAPI 422 returns detail as an array of validation error objects.
+    // All other errors return detail as a plain string.
+    if (Array.isArray(data.detail)) {
+      // Extract the human-readable message from the first validation error
+      return data.detail
+        .map((e) => {
+          const field = e.loc ? e.loc.slice(1).join('.') : '';
+          return field ? `${field}: ${e.msg}` : e.msg;
+        })
+        .join('; ');
+    }
     return data.detail || data.message || `Server error ${response.status}`;
   } catch {
     return `Request failed with status ${response.status}`;
@@ -12,16 +23,23 @@ const getErrorMessage = async (response) => {
 };
 
 /**
- * Send chat message to backend
+ * Send chat message to backend.
+ * Uses the DB-persisted endpoint: POST /api/chat
+ * Body: { session_id, message }
+ * The backend fetches conversation history from DB itself.
+ * @param {{ session_id: string, message: string, token?: string }} params
  */
-export async function sendChatMessage({ history, message }) {
+export async function sendChatMessage({ session_id, message, token }) {
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
     const response = await fetch(`${API_BASE}/api/chat`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ history, message }),
+      headers,
+      body: JSON.stringify({ session_id, message }),
       signal: AbortSignal.timeout(30000),
     });
 
